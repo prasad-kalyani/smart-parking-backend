@@ -1,10 +1,10 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, UploadFile
 
 from src.auth import require_device_key
 from src.parking_sessions import controller
-from src.parking_sessions.schemas import SessionCreate, SessionResponse
+from src.parking_sessions.schemas import EntryResponse, ExitResponse, SessionCreate, SessionResponse
 
 # dependencies=[...] applies the device-key check to every endpoint below.
 router = APIRouter(
@@ -17,6 +17,24 @@ router = APIRouter(
 @router.post("", response_model=SessionResponse, status_code=201)
 def create_session(payload: SessionCreate):
     return controller.create_session(payload)
+
+
+@router.post("/entry", response_model=EntryResponse)
+def vehicle_entry(image: UploadFile = File(...)):
+    """Entry gate: recognize the plate, assign a slot, start a session.
+
+    The device must open the gate only when openGate is true.
+    """
+    return controller.process_entry(image)
+
+
+@router.post("/exit", response_model=ExitResponse)
+def vehicle_exit(image: UploadFile = File(...)):
+    """Exit gate: recognize the plate, find the active session, report the duration.
+
+    Read-only for now. The gate stays closed until payments are implemented.
+    """
+    return controller.process_exit(image)
 
 
 @router.get("", response_model=list[SessionResponse])

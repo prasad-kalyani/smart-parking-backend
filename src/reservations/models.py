@@ -74,6 +74,14 @@ def list_reservations_for_user(user_id: str) -> list[dict]:
     return sorted(reservations, key=lambda r: r["startTime"])
 
 
+def list_active_for_slot(slot_id: str) -> list[dict]:
+    """All active (not cancelled) reservations for one slot. Used by vehicle entry."""
+    query = _reservations().where(
+        filter=FieldFilter("slotId", "==", slot_id)
+    ).where(filter=FieldFilter("status", "==", "active"))
+    return [snapshot.to_dict() for snapshot in query.stream()]
+
+
 def cancel_reservation(reservation_id: str) -> None:
     now = datetime.now(timezone.utc)
     _reservations().document(reservation_id).update(

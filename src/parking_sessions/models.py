@@ -64,6 +64,12 @@ def get_session(session_id: str) -> dict | None:
     return snapshot.to_dict() if snapshot.exists else None
 
 
+def get_active_session_for_vehicle(vehicle_number: str) -> dict | None:
+    """The vehicle's active session, or None if it is not parked."""
+    snapshots = list(_active_where("vehicleNumber", vehicle_number).stream())
+    return snapshots[0].to_dict() if snapshots else None
+
+
 def list_sessions(status: str | None = None) -> list[dict]:
     if status is None:
         snapshots = _sessions().stream()
@@ -77,8 +83,7 @@ def list_sessions(status: str | None = None) -> list[dict]:
 def complete_session(session_id: str) -> None:
     """Mark a session completed. Not exposed as an endpoint yet.
 
-    The exit and payment features (6 and 7) will call this once the
-    required checks have passed.
+    The payment feature (7) will call this once the required checks have passed.
     """
     now = datetime.now(timezone.utc)
     _sessions().document(session_id).update(

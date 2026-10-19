@@ -33,3 +33,34 @@ class SessionResponse(BaseModel):
     entryTime: datetime
     exitTime: datetime | None = None
     updatedAt: datetime
+
+
+class EntryResponse(BaseModel):
+    """Decision for a vehicle at the entry gate. Open the gate ONLY if openGate is true."""
+
+    openGate: bool
+    # entry_allowed | plate_not_recognized | vehicle_already_inside
+    # | no_slot_available | slot_conflict
+    reason: str
+    message: str
+    eventId: str  # the recognitionEvents record for this photo
+    plate: str | None = None
+    slotId: str | None = None
+    sessionId: str | None = None
+    entryTime: datetime | None = None
+
+
+class ExitResponse(BaseModel):
+    """Result of an exit attempt. Open the gate ONLY if openGate is true."""
+
+    openGate: bool
+    # plate_not_recognized | no_active_session | payment_required
+    reason: str
+    message: str
+    eventId: str
+    plate: str | None = None
+    sessionId: str | None = None
+    slotId: str | None = None
+    entryTime: datetime | None = None
+    durationSeconds: int | None = None
+    durationMinutes: int | None = None
