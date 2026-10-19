@@ -1,0 +1,43 @@
+import firebase_admin
+from firebase_admin import credentials, firestore
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application settings, loaded from environment variables or the .env file."""
+
+    app_name: str = "Smart Parking Backend"
+    app_env: str = "development"
+    debug: bool = False
+    firebase_credentials_path: str = "serviceAccountKey.json"
+    # Secret shared with trusted devices/staff tools. Set it in .env.
+    device_api_key: str = ""
+
+    # Plate Recognizer Snapshot Cloud
+    plate_recognizer_token: str = ""
+    plate_recognizer_url: str = "https://api.platerecognizer.com/v1/plate-reader/"
+    plate_recognizer_regions: str = "in"  # comma-separated; empty = no region hint
+    min_plate_confidence: float = 0.8  # below this, a plate is "low_confidence"
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+
+settings = Settings()
+
+_db = None
+
+
+def init_firebase() -> None:
+    """Start the Firebase Admin SDK once, using the service-account key file."""
+    if not firebase_admin._apps:
+        cred = credentials.Certificate(settings.firebase_credentials_path)
+        firebase_admin.initialize_app(cred)
+
+
+def get_db():
+    """Return the Firestore client, connecting on first use only."""
+    global _db
+    if _db is None:
+        init_firebase()
+        _db = firestore.client()
+    return _db
