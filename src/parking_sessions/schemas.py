@@ -32,7 +32,8 @@ class SessionResponse(BaseModel):
     status: str  # "active" or "completed"
     entryTime: datetime
     exitTime: datetime | None = None  # when the session was completed (paid)
-    exitGateOpenedAt: datetime | None = None  # when the physical exit gate was opened
+    paymentId: str | None = None  # the payment that completed the session
+    gateCommandSentAt: datetime | None = None  # when the MQTT open command was sent
     updatedAt: datetime
 
 
@@ -52,10 +53,14 @@ class EntryResponse(BaseModel):
 
 
 class ExitResponse(BaseModel):
-    """Result of an exit attempt. Open the gate ONLY if openGate is true."""
+    """Result of an exit-gate photo.
 
-    openGate: bool
-    # exit_allowed | payment_required | plate_not_recognized | no_active_session
+    The exit gate opens through an MQTT command, not through this response.
+    """
+
+    openGate: bool  # true only when an open command was just sent to the gate
+    # payment_required | exit_allowed | gate_command_failed
+    # | plate_not_recognized | no_active_session
     reason: str
     message: str
     eventId: str

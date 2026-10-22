@@ -1,11 +1,16 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from math import ceil
 
 from fastapi import HTTPException
 
+from src import mqtt_client
 from src.config import settings
+from src.parking_sessions import models as session_models
 from src.payments import models
 from src.payments.schemas import MockPaymentRequest
+
+# After paying, the exit gate command may still be (re)sent for this long.
+GATE_COMMAND_WINDOW = timedelta(minutes=15)
 
 
 def calculate_duration_seconds(entry_time: datetime, now: datetime) -> int:
@@ -35,6 +40,30 @@ def get_payment(payment_id: str) -> dict:
     return payment
 
 
+def open_exit_gate(session_id: str) -> bool:
+    """Send the MQTT 'open' command for a PAID session. True if the broker accepted it.
+
+    Only call this for a session that a payment has completed.
+    """
+    try:
+        mqtt_client.send_exit_gate_open(session_id)
+    except mqtt_client.MqttPublishError:
+        return False
+    session_models.mark_gate_command_sent(session_id)
+    return True
+
+
+def _gate_command_due(session: dict, now: datetime) -> bool:
+    """A paid session whose open command has not gone out yet and is still within the window."""
+    return (
+        session["status"] == "completed"
+        and session.get("paymentId") is not None
+        and session.get("gateCommandSentAt") is None
+        and session.get("exitTime") is not None
+        and session["exitTime"] >= now - GATE_COMMAND_WINDOW
+    )
+
+
 def mock_pay(payment_id: str, user_id: str, payload: MockPaymentRequest) -> tuple[dict, bool]:
     try:
         payment, newly_paid = models.pay_and_complete_session_atomic(
@@ -61,11 +90,27 @@ def mock_pay(payment_id: str, user_id: str, payload: MockPaymentRequest) -> tupl
             ),
         )
 
-    # The bill is paid and its session is completed, so exit is authorized.
+    # The payment is saved and the session completed. Only NOW is the gate told to open.
+    # A repeated request retries the command only if an earlier attempt failed.
+    session = session_models.get_session(payment["sessionId"])
+    if session is not None and _gate_command_due(session, datetime.now(timezone.utc)):
+        gate_sent = open_exit_gate(session["sessionId"])
+    else:
+        gate_sent = session is not None and session.get("gateCommandSentAt") is not None
+
+    if gate_sent:
+        message = "Payment verified. Exit gate command sent."
+    else:
+        message = (
+            "Payment recorded, but the exit gate command could not be sent. "
+            "Present the vehicle at the exit gate again, or contact staff."
+        )
+
     result = {
         **payment,
-        "openGate": True,
-        "sessionStatus": "completed",
-        "message": "Payment verified. Parking session completed; exit is authorized.",
+        "openGate": gate_sent,
+        "gateCommandSent": gate_sent,
+        "sessionStatus": session["status"] if session else "unknown",
+        "message": message,
     }
     return result, newly_paid

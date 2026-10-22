@@ -30,10 +30,11 @@ def vehicle_entry(image: UploadFile = File(...)):
 
 @router.post("/exit", response_model=ExitResponse)
 def vehicle_exit(image: UploadFile = File(...)):
-    """Exit gate: recognize the plate and check payment.
+    """Exit gate photo: recognize the plate, find the active session, create the bill.
 
-    If the stay is not fully paid, a pending bill is created and the gate stays
-    closed (payment_required). Once paid, the session is completed and openGate is true.
+    Nothing is sent to the gate here. The exit gate opens through an MQTT command
+    that is published when the bill is paid. This endpoint only retries that
+    command for a vehicle that has already paid but whose command failed.
     """
     return controller.process_exit(image)
 

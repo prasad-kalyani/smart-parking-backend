@@ -104,7 +104,15 @@ def client(monkeypatch):
     monkeypatch.setattr("src.config.settings.min_plate_confidence", 0.8)
     monkeypatch.setattr("src.config.settings.parking_hourly_rate", 20)
     monkeypatch.setattr("src.config.settings.parking_currency", "INR")
+    monkeypatch.setattr("src.config.settings.mqtt_exit_gate_topic", "test/gate/exit")
+
+    # Never talk to a real MQTT broker in tests: record messages instead.
+    published = []
+    monkeypatch.setattr(
+        "src.mqtt_client.publish_message", lambda topic, payload: published.append((topic, payload))
+    )
 
     test_client = TestClient(app)
     test_client.fake_db = fake_db  # lets tests look inside the fake database
+    test_client.mqtt_messages = published  # list of (topic, payload) that would have been sent
     return test_client

@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     parking_hourly_rate: int = Field(default=20, gt=0)
     parking_currency: str = "INR"
 
+    # MQTT broker used to send commands to the gate ESP32
+    mqtt_host: str = ""  # empty = MQTT not configured
+    mqtt_port: int = 8883
+    mqtt_username: str = ""
+    mqtt_password: str = ""
+    mqtt_use_tls: bool = True
+    mqtt_exit_gate_topic: str = "smartparking/gate/exit/command"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

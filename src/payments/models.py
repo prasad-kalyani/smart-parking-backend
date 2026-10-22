@@ -105,6 +105,7 @@ def pay_and_complete_session_atomic(payment_id: str, amount: int, user_id: str, 
       3. read the session and check the bill still covers the stay,
       4. mark the bill paid and the session completed.
     `fee_for_stay(entry_time, now)` is the pricing function, passed in by the controller.
+    The MQTT gate command is sent AFTER this transaction has committed.
     """
     db = get_db()
     ref = _payments().document(payment_id)
@@ -142,7 +143,10 @@ def pay_and_complete_session_atomic(payment_id: str, amount: int, user_id: str, 
             "updatedAt": now,
         }
         transaction.update(ref, payment_changes)
-        transaction.update(session_ref, {"status": "completed", "exitTime": now, "updatedAt": now})
+        transaction.update(
+            session_ref,
+            {"status": "completed", "exitTime": now, "paymentId": payment_id, "updatedAt": now},
+        )
         return {**payment, **payment_changes}, True
 
     return run(transaction)

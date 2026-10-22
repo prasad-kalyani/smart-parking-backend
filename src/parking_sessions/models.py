@@ -32,7 +32,8 @@ def build_session_document(vehicle_number: str, slot_id: str) -> dict:
         "status": "active",
         "entryTime": now,
         "exitTime": None,  # set when the session is completed (paid)
-        "exitGateOpenedAt": None,  # set when the physical exit gate is opened
+        "paymentId": None,  # set when the session is completed (paid)
+        "gateCommandSentAt": None,  # set when the MQTT open command was sent
         "updatedAt": now,
     }
 
@@ -72,40 +73,24 @@ def get_active_session_for_vehicle(vehicle_number: str) -> dict | None:
 
 
 def find_session_awaiting_exit(vehicle_number: str, completed_since: datetime) -> dict | None:
-    """A session completed (paid) since `completed_since` whose exit gate has not opened yet."""
+    """A PAID session completed since `completed_since` whose gate command was never sent."""
     query = _sessions().where(filter=FieldFilter("vehicleNumber", "==", vehicle_number)).where(
         filter=FieldFilter("status", "==", "completed")
     )
     waiting = [
         session
         for session in (snapshot.to_dict() for snapshot in query.stream())
-        if session.get("exitGateOpenedAt") is None
+        if session.get("paymentId") is not None  # only sessions completed by a payment
+        and session.get("gateCommandSentAt") is None
         and session.get("exitTime") is not None
         and session["exitTime"] >= completed_since
     ]
     return max(waiting, key=lambda s: s["exitTime"]) if waiting else None
 
 
-def mark_exit_gate_opened(session_id: str) -> bool:
-    """Record that the exit gate opened for this session. True only the FIRST time.
-
-    A transaction makes sure two simultaneous requests cannot both succeed,
-    so one payment can open the gate only once.
-    """
-    db = get_db()
-    ref = _sessions().document(session_id)
-    transaction = db.transaction()
-
-    @firestore.transactional
-    def run(transaction):
-        session = ref.get(transaction=transaction).to_dict()
-        if session is None or session.get("exitGateOpenedAt") is not None:
-            return False
-        now = datetime.now(timezone.utc)
-        transaction.update(ref, {"exitGateOpenedAt": now, "updatedAt": now})
-        return True
-
-    return run(transaction)
+def mark_gate_command_sent(session_id: str) -> None:
+    now = datetime.now(timezone.utc)  # server-generated timestamp
+    _sessions().document(session_id).update({"gateCommandSentAt": now, "updatedAt": now})
 
 
 def list_sessions(status: str | None = None) -> list[dict]:

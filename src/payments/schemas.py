@@ -27,8 +27,9 @@ class PaymentResponse(BaseModel):
 
 
 class MockPaymentResponse(PaymentResponse):
-    """Returned by the mock-pay endpoint: the payment plus the gate decision."""
+    """Returned by the mock-pay endpoint: the payment plus what happened at the gate."""
 
-    openGate: bool
-    sessionStatus: str  # "completed"
+    openGate: bool  # true only if the MQTT open command was accepted by the broker
+    gateCommandSent: bool  # same value, named for clarity
+    sessionStatus: str  # "completed" once paid
     message: str

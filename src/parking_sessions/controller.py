@@ -11,8 +11,6 @@ from src.slots import models as slot_models  # reuse Feature 2
 
 # A walk-in cannot take a slot that someone has reserved starting within this time.
 RESERVATION_BUFFER = timedelta(minutes=30)
-# After paying, the vehicle has this long to reach the exit gate.
-EXIT_GRACE = timedelta(minutes=15)
 
 
 def create_session(payload: SessionCreate) -> dict:
@@ -154,18 +152,25 @@ def process_exit(upload: UploadFile) -> dict:
     session = models.get_active_session_for_vehicle(plate)
 
     if session is None:
-        # No active session. Maybe the vehicle has just paid: paying completes the
-        # session, so look for a recently completed one that has not used the gate yet.
-        paid_session = models.find_session_awaiting_exit(plate, now - EXIT_GRACE)
-        if paid_session is not None and models.mark_exit_gate_opened(paid_session["sessionId"]):
-            duration_seconds = payments_controller.calculate_duration_seconds(
-                paid_session["entryTime"], paid_session["exitTime"]
-            )
-            return _exit_result(event, True, "exit_allowed", "Payment verified. Exit allowed.",
-                                paid_session, duration_seconds)
-        return _exit_result(event, False, "no_active_session", "No active parking session found for this vehicle.")
+        # No active session. Paying completes the session and sends the MQTT open
+        # command. If that command could not be sent, the paid vehicle can be
+        # recognized again here, and we retry it.
+        paid_session = models.find_session_awaiting_exit(plate, now - payments_controller.GATE_COMMAND_WINDOW)
+        if paid_session is None:
+            return _exit_result(event, False, "no_active_session",
+                                "No active parking session found for this vehicle.")
 
-    # Active session: it has not been paid. Create (or refresh) the bill. Gate stays closed.
+        duration_seconds = payments_controller.calculate_duration_seconds(
+            paid_session["entryTime"], paid_session["exitTime"]
+        )
+        if payments_controller.open_exit_gate(paid_session["sessionId"]):
+            return _exit_result(event, True, "exit_allowed", "Payment verified. Exit gate command sent.",
+                                paid_session, duration_seconds)
+        return _exit_result(event, False, "gate_command_failed",
+                            "Payment verified, but the gate command could not be sent. Please contact staff.",
+                            paid_session, duration_seconds)
+
+    # Active session: it has not been paid. Create (or refresh) the bill. Nothing is sent to the gate.
     duration_seconds = payments_controller.calculate_duration_seconds(session["entryTime"], now)
     fee_now = payments_controller.calculate_fee(duration_seconds)
     bill = payments_controller.request_payment(session, duration_seconds, fee_now)

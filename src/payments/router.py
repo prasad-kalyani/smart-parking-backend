@@ -21,10 +21,10 @@ def mock_pay(
 ):
     """MOCK PAYMENT FOR DEMONSTRATION ONLY. No real money is moved.
 
-    On success the bill is marked paid AND the parking session is completed in
-    one transaction, and the response has openGate true. The amount must match
-    the server's bill. Repeating the request for a bill that is already paid
-    returns the same payment (200) and records nothing new.
+    On success the bill is marked paid and the parking session is completed in
+    one transaction. Then an MQTT "open" command is sent to the exit gate.
+    openGate is true only if the broker accepted that command.
+    Repeating the request returns the same payment (200) and records nothing new.
     """
     payment, newly_paid = controller.mock_pay(payment_id, user_id, payload)
     if not newly_paid:
