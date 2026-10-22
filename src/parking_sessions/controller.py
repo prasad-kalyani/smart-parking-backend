@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, UploadFile
 
+from src import mqtt_client
 from src.parking_sessions import models
 from src.parking_sessions.schemas import SessionCreate
 from src.payments import controller as payments_controller  # reuse Feature 7
@@ -11,6 +12,8 @@ from src.slots import models as slot_models  # reuse Feature 2
 
 # A walk-in cannot take a slot that someone has reserved starting within this time.
 RESERVATION_BUFFER = timedelta(minutes=30)
+# If the entry gate command failed, a new photo within this time retries it.
+ENTRY_COMMAND_WINDOW = timedelta(minutes=15)
 
 
 def create_session(payload: SessionCreate) -> dict:
@@ -81,6 +84,29 @@ def _entry_result(event: dict, open_gate: bool, reason: str, message: str, sessi
     }
 
 
+def _open_entry_gate(session_id: str) -> bool:
+    """Send the MQTT 'open' command for the entry gate. True if the broker accepted it.
+
+    Only call this AFTER the session has been stored in Firestore.
+    """
+    try:
+        mqtt_client.send_entry_gate_open(session_id)
+    except mqtt_client.MqttPublishError:
+        return False
+    models.mark_entry_gate_command_sent(session_id)
+    return True
+
+
+def _finish_entry(event: dict, session: dict) -> dict:
+    """The session is stored: tell the entry gate to open and report what happened."""
+    if _open_entry_gate(session["sessionId"]):
+        return _entry_result(event, True, "entry_allowed",
+                             f"Entry allowed. Please park in slot {session['slotId']}.", session)
+    return _entry_result(event, False, "gate_command_failed",
+                         "Your parking session was created, but the gate command could not be sent. "
+                         "Please present the vehicle again.", session)
+
+
 def process_entry(upload: UploadFile) -> dict:
     # Step 1: recognize the plate (may raise 400/413/502 for bad image or provider outage).
     event = recognition_controller.recognize_plate(upload)
@@ -90,18 +116,24 @@ def process_entry(upload: UploadFile) -> dict:
             "Plate not clearly recognized. Please reposition the vehicle and try again.",
         )
     plate = event["plate"]
+    now = datetime.now(timezone.utc)
 
     # Step 2: the vehicle must not already be parked.
-    if models.get_active_session_for_vehicle(plate) is not None:
+    existing = models.get_active_session_for_vehicle(plate)
+    if existing is not None:
+        # An earlier attempt may have stored the session but failed to send the gate
+        # command. Retry the command (never create a second session), within the window.
+        if existing.get("entryGateCommandSentAt") is None and existing["entryTime"] >= now - ENTRY_COMMAND_WINDOW:
+            return _finish_entry(event, existing)
         return _entry_result(event, False, "vehicle_already_inside",
                              "This vehicle already has an active parking session.")
 
     # Step 3: find a free slot.
-    slot_id = _choose_slot(datetime.now(timezone.utc))
+    slot_id = _choose_slot(now)
     if slot_id is None:
         return _entry_result(event, False, "no_slot_available", "No parking slot is available right now.")
 
-    # Step 4: create the session (atomic check inside). Only now may the gate open.
+    # Step 4: store the session (atomic check inside).
     session = models.build_session_document(plate, slot_id)
     try:
         models.create_session_atomic(session)
@@ -109,7 +141,8 @@ def process_entry(upload: UploadFile) -> dict:
         return _entry_result(event, False, "slot_conflict",
                              "The slot was taken at the same moment. Please try again.")
 
-    return _entry_result(event, True, "entry_allowed", f"Entry allowed. Please park in slot {slot_id}.", session)
+    # Step 5: the data is stored, so only NOW is the entry gate told to open.
+    return _finish_entry(event, session)
 
 
 def _exit_result(

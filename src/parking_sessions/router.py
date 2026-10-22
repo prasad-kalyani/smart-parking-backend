@@ -21,9 +21,11 @@ def create_session(payload: SessionCreate):
 
 @router.post("/entry", response_model=EntryResponse)
 def vehicle_entry(image: UploadFile = File(...)):
-    """Entry gate: recognize the plate, assign a slot, start a session.
+    """Entry gate photo: recognize the plate, assign a slot, store the session.
 
-    The device must open the gate only when openGate is true.
+    Once the session is stored, an MQTT "open" command is sent to the entry gate.
+    openGate is true only if the broker accepted that command. If the command
+    failed, photographing the vehicle again within 15 minutes retries it.
     """
     return controller.process_entry(image)
 

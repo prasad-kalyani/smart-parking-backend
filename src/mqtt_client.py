@@ -42,12 +42,21 @@ def publish_message(topic: str, payload: str) -> None:
         client.disconnect()
 
 
-def send_exit_gate_open(session_id: str) -> None:
-    """Tell the exit-gate ESP32 to open. Raises MqttPublishError if it cannot be sent."""
+def _send_gate_open(topic: str, gate: str, session_id: str) -> None:
     message = {
         "command": "open",
-        "gate": "exit",
+        "gate": gate,
         "sessionId": session_id,
         "issuedAt": datetime.now(timezone.utc).isoformat(),
     }
-    publish_message(settings.mqtt_exit_gate_topic, json.dumps(message))
+    publish_message(topic, json.dumps(message))
+
+
+def send_entry_gate_open(session_id: str) -> None:
+    """Tell the entry-gate ESP32 to open. Raises MqttPublishError if it cannot be sent."""
+    _send_gate_open(settings.mqtt_entry_gate_topic, "entry", session_id)
+
+
+def send_exit_gate_open(session_id: str) -> None:
+    """Tell the exit-gate ESP32 to open. Raises MqttPublishError if it cannot be sent."""
+    _send_gate_open(settings.mqtt_exit_gate_topic, "exit", session_id)

@@ -31,9 +31,10 @@ def build_session_document(vehicle_number: str, slot_id: str) -> dict:
         "slotId": slot_id,
         "status": "active",
         "entryTime": now,
+        "entryGateCommandSentAt": None,  # set when the MQTT open command is sent at entry
         "exitTime": None,  # set when the session is completed (paid)
         "paymentId": None,  # set when the session is completed (paid)
-        "gateCommandSentAt": None,  # set when the MQTT open command was sent
+        "gateCommandSentAt": None,  # set when the MQTT open command is sent at EXIT
         "updatedAt": now,
     }
 
@@ -73,7 +74,7 @@ def get_active_session_for_vehicle(vehicle_number: str) -> dict | None:
 
 
 def find_session_awaiting_exit(vehicle_number: str, completed_since: datetime) -> dict | None:
-    """A PAID session completed since `completed_since` whose gate command was never sent."""
+    """A PAID session completed since `completed_since` whose exit gate command was never sent."""
     query = _sessions().where(filter=FieldFilter("vehicleNumber", "==", vehicle_number)).where(
         filter=FieldFilter("status", "==", "completed")
     )
@@ -88,7 +89,13 @@ def find_session_awaiting_exit(vehicle_number: str, completed_since: datetime) -
     return max(waiting, key=lambda s: s["exitTime"]) if waiting else None
 
 
+def mark_entry_gate_command_sent(session_id: str) -> None:
+    now = datetime.now(timezone.utc)  # server-generated timestamp
+    _sessions().document(session_id).update({"entryGateCommandSentAt": now, "updatedAt": now})
+
+
 def mark_gate_command_sent(session_id: str) -> None:
+    """Record that the EXIT gate command was sent."""
     now = datetime.now(timezone.utc)  # server-generated timestamp
     _sessions().document(session_id).update({"gateCommandSentAt": now, "updatedAt": now})
 

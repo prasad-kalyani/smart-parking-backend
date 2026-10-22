@@ -54,6 +54,7 @@ def park(client, monkeypatch, minutes_ago):
     client.post("/slots/seed")
     mock_plate(monkeypatch)
     session_id = enter(client).json()["sessionId"]
+    client.mqtt_messages.clear()  # forget the entry gate command; these tests count exit messages
     set_entry_minutes_ago(client, session_id, minutes_ago)
     return session_id
 

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     mqtt_username: str = ""
     mqtt_password: str = ""
     mqtt_use_tls: bool = True
+    mqtt_entry_gate_topic: str = "smartparking/gate/entry/command"
     mqtt_exit_gate_topic: str = "smartparking/gate/exit/command"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

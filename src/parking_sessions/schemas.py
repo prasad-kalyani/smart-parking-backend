@@ -31,18 +31,23 @@ class SessionResponse(BaseModel):
     slotId: str
     status: str  # "active" or "completed"
     entryTime: datetime
+    entryGateCommandSentAt: datetime | None = None  # when the MQTT open command was sent at entry
     exitTime: datetime | None = None  # when the session was completed (paid)
     paymentId: str | None = None  # the payment that completed the session
-    gateCommandSentAt: datetime | None = None  # when the MQTT open command was sent
+    gateCommandSentAt: datetime | None = None  # when the MQTT open command was sent at EXIT
     updatedAt: datetime
 
 
 class EntryResponse(BaseModel):
-    """Decision for a vehicle at the entry gate. Open the gate ONLY if openGate is true."""
+    """Decision for a vehicle at the entry gate.
+
+    The gate opens through an MQTT command. openGate is true only when that
+    command was just accepted by the broker.
+    """
 
     openGate: bool
-    # entry_allowed | plate_not_recognized | vehicle_already_inside
-    # | no_slot_available | slot_conflict
+    # entry_allowed | gate_command_failed | plate_not_recognized
+    # | vehicle_already_inside | no_slot_available | slot_conflict
     reason: str
     message: str
     eventId: str  # the recognitionEvents record for this photo
