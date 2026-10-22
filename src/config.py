@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     # How long a 6-digit payment code stays valid after it is shown
     payment_code_minutes: int = Field(default=15, gt=0)
 
-    
+    # A slot counts as occupied when its ultrasonic sensor reads below this distance (cm)
+    slot_occupied_distance_cm: float = Field(default=15.0, gt=0)
+
     # MQTT broker used to send commands to the gate ESP32
     mqtt_host: str = ""  # empty = MQTT not configured
     mqtt_port: int = 8883
