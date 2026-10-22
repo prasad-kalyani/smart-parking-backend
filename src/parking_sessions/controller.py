@@ -4,6 +4,7 @@ from fastapi import HTTPException, UploadFile
 
 from src.parking_sessions import models
 from src.parking_sessions.schemas import SessionCreate
+from src.payments import controller as payments_controller  # reuse Feature 7
 from src.recognition import controller as recognition_controller  # reuse Feature 5
 from src.reservations import models as reservation_models  # reuse Feature 3
 from src.slots import models as slot_models  # reuse Feature 2
@@ -117,14 +118,15 @@ def process_entry(upload: UploadFile) -> dict:
 
 def _exit_result(
     event: dict,
+    open_gate: bool,
     reason: str,
     message: str,
     session: dict | None = None,
     duration_seconds: int | None = None,
+    bill: dict | None = None,
 ) -> dict:
     return {
-        # Payments (Feature 7) will decide when this can become True.
-        "openGate": False,
+        "openGate": open_gate,
         "reason": reason,
         "message": message,
         "eventId": event["eventId"],
@@ -132,8 +134,12 @@ def _exit_result(
         "sessionId": session["sessionId"] if session else None,
         "slotId": session["slotId"] if session else None,
         "entryTime": session["entryTime"] if session else None,
+        "exitTime": session.get("exitTime") if session else None,
         "durationSeconds": duration_seconds,
         "durationMinutes": duration_seconds // 60 if duration_seconds is not None else None,
+        "paymentId": bill["paymentId"] if bill else None,
+        "amountDue": bill["amount"] if bill else None,
+        "currency": bill["currency"] if bill else None,
     }
 
 
@@ -141,15 +147,27 @@ def process_exit(upload: UploadFile) -> dict:
     event = recognition_controller.recognize_plate(upload)
     if event["status"] != "recognized":
         return _exit_result(
-            event, "plate_not_recognized",
+            event, False, "plate_not_recognized",
             "Plate not clearly recognized. Please reposition the vehicle and try again.",
         )
 
     session = models.get_active_session_for_vehicle(event["plate"])
     if session is None:
-        return _exit_result(event, "no_active_session", "No active parking session found for this vehicle.")
+        return _exit_result(event, False, "no_active_session", "No active parking session found for this vehicle.")
 
+    # Work out what this stay costs NOW and what has already been paid, using
+    # only server-side data.
     duration_seconds = calculate_duration_seconds(session["entryTime"], datetime.now(timezone.utc))
-    # Read-only for now: the session is NOT completed and the gate stays closed
-    # until the payment feature exists.
-    return _exit_result(event, "payment_required", "Payment is required before exit.", session, duration_seconds)
+    fee_now = payments_controller.calculate_fee(duration_seconds)
+    already_paid = payments_controller.amount_already_paid(session["sessionId"])
+
+    if already_paid >= fee_now:
+        # Payment check passed: only now is the session completed and the gate opened.
+        models.complete_session(session["sessionId"])
+        completed = models.get_session(session["sessionId"])
+        return _exit_result(event, True, "exit_allowed", "Payment verified. Exit allowed.", completed, duration_seconds)
+
+    # Not fully paid: create (or refresh) a bill for the amount still due. Gate stays closed.
+    bill = payments_controller.request_payment(session, duration_seconds, fee_now - already_paid)
+    message = f"Payment of {bill['amount']} {bill['currency']} is required before exit."
+    return _exit_result(event, False, "payment_required", message, session, duration_seconds, bill)

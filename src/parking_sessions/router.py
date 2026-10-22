@@ -30,9 +30,10 @@ def vehicle_entry(image: UploadFile = File(...)):
 
 @router.post("/exit", response_model=ExitResponse)
 def vehicle_exit(image: UploadFile = File(...)):
-    """Exit gate: recognize the plate, find the active session, report the duration.
+    """Exit gate: recognize the plate and check payment.
 
-    Read-only for now. The gate stays closed until payments are implemented.
+    If the stay is not fully paid, a pending bill is created and the gate stays
+    closed (payment_required). Once paid, the session is completed and openGate is true.
     """
     return controller.process_exit(image)
 

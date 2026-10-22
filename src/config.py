@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     plate_recognizer_regions: str = "in"  # comma-separated; empty = no region hint
     min_plate_confidence: float = 0.8  # below this, a plate is "low_confidence"
 
+    # Billing: whole currency units (no decimals), charged per started hour
+    parking_hourly_rate: int = 20
+    parking_currency: str = "INR"
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

@@ -54,7 +54,7 @@ class ExitResponse(BaseModel):
     """Result of an exit attempt. Open the gate ONLY if openGate is true."""
 
     openGate: bool
-    # plate_not_recognized | no_active_session | payment_required
+    # exit_allowed | payment_required | plate_not_recognized | no_active_session
     reason: str
     message: str
     eventId: str
@@ -62,5 +62,10 @@ class ExitResponse(BaseModel):
     sessionId: str | None = None
     slotId: str | None = None
     entryTime: datetime | None = None
+    exitTime: datetime | None = None  # set when the session was completed
     durationSeconds: int | None = None
     durationMinutes: int | None = None
+    # Filled in when payment_required:
+    paymentId: str | None = None
+    amountDue: int | None = None
+    currency: str | None = None

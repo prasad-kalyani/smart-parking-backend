@@ -24,7 +24,7 @@ class FakeDocument:
         self.store = store
         self.id = doc_id or uuid.uuid4().hex
 
-    def get(self):
+    def get(self, transaction=None):
         return FakeSnapshot(self.store.get(self.id))
 
     def create(self, data):
@@ -61,6 +61,9 @@ class FakeTransaction:
     def create(self, ref, data):
         ref.create(data)
 
+    def update(self, ref, changes):
+        ref.update(changes)
+
 
 class FakeDB:
     def __init__(self):
@@ -87,6 +90,7 @@ def client(monkeypatch):
     monkeypatch.setattr("src.reservations.models.get_db", lambda: fake_db)
     monkeypatch.setattr("src.parking_sessions.models.get_db", lambda: fake_db)
     monkeypatch.setattr("src.recognition.models.get_db", lambda: fake_db)
+    monkeypatch.setattr("src.payments.models.get_db", lambda: fake_db)
     # In tests, run "transactional" functions directly (no real Firestore).
     # This patches the shared Firestore module, so it covers every feature.
     monkeypatch.setattr("src.reservations.models.firestore.transactional", lambda f: f)
@@ -98,6 +102,8 @@ def client(monkeypatch):
     monkeypatch.setattr("src.config.settings.plate_recognizer_token", "test-provider-token")
     monkeypatch.setattr("src.config.settings.plate_recognizer_regions", "in")
     monkeypatch.setattr("src.config.settings.min_plate_confidence", 0.8)
+    monkeypatch.setattr("src.config.settings.parking_hourly_rate", 20)
+    monkeypatch.setattr("src.config.settings.parking_currency", "INR")
 
     test_client = TestClient(app)
     test_client.fake_db = fake_db  # lets tests look inside the fake database
