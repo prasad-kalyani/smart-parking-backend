@@ -4,6 +4,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from src.config import get_db, settings
+from src.parking_sessions.models import COLLECTION as SESSIONS_COLLECTION
 
 COLLECTION = "payments"  # each document is one bill: "pending" until it is paid
 
@@ -19,8 +20,20 @@ class AmountMismatch(Exception):
         self.expected = expected
 
 
+class SessionNotActive(Exception):
+    """The parking session this bill belongs to is missing or already completed."""
+
+
+class BillOutOfDate(Exception):
+    """Parking time has grown since the bill was made, so the bill no longer covers the stay."""
+
+
 def _payments():
     return get_db().collection(COLLECTION)
+
+
+def _sessions():
+    return get_db().collection(SESSIONS_COLLECTION)
 
 
 def build_payment_document(session: dict, duration_seconds: int, amount_due: int) -> dict:
@@ -46,11 +59,6 @@ def build_payment_document(session: dict, duration_seconds: int, amount_due: int
 def get_payment(payment_id: str) -> dict | None:
     snapshot = _payments().document(payment_id).get()
     return snapshot.to_dict() if snapshot.exists else None
-
-
-def list_for_session(session_id: str) -> list[dict]:
-    query = _payments().where(filter=FieldFilter("sessionId", "==", session_id))
-    return [snapshot.to_dict() for snapshot in query.stream()]
 
 
 def upsert_pending_bill(data: dict) -> dict:
@@ -88,12 +96,15 @@ def upsert_pending_bill(data: dict) -> dict:
     return run(transaction)
 
 
-def pay_atomic(payment_id: str, amount: int, user_id: str) -> tuple[dict, bool]:
-    """Mark a bill as paid, exactly once.
+def pay_and_complete_session_atomic(payment_id: str, amount: int, user_id: str, fee_for_stay) -> tuple[dict, bool]:
+    """Mark a bill paid AND complete its parking session, all or nothing.
 
-    Returns (payment, newly_paid). Reading the bill, checking the amount and
-    marking it paid all happen in ONE transaction, so repeated or simultaneous
-    requests can never record two successful payments for the same bill.
+    Returns (payment, newly_paid). Everything happens in ONE transaction:
+      1. read the bill (a repeated request for a paid bill changes nothing),
+      2. verify the client's amount against the stored bill,
+      3. read the session and check the bill still covers the stay,
+      4. mark the bill paid and the session completed.
+    `fee_for_stay(entry_time, now)` is the pricing function, passed in by the controller.
     """
     db = get_db()
     ref = _payments().document(payment_id)
@@ -113,15 +124,25 @@ def pay_atomic(payment_id: str, amount: int, user_id: str) -> tuple[dict, bool]:
         if amount != payment["amount"]:
             raise AmountMismatch(payment["amount"])
 
+        session_ref = _sessions().document(payment["sessionId"])
+        session_snapshot = session_ref.get(transaction=transaction)
+        session = session_snapshot.to_dict() if session_snapshot.exists else None
+        if session is None or session["status"] != "active":
+            raise SessionNotActive()
+
         now = datetime.now(timezone.utc)  # server-generated timestamp
-        changes = {
+        if payment["amount"] < fee_for_stay(session["entryTime"], now):
+            raise BillOutOfDate()
+
+        payment_changes = {
             "status": "paid",
             "method": "mock",
             "paidBy": user_id,
             "paidAt": now,
             "updatedAt": now,
         }
-        transaction.update(ref, changes)
-        return {**payment, **changes}, True
+        transaction.update(ref, payment_changes)
+        transaction.update(session_ref, {"status": "completed", "exitTime": now, "updatedAt": now})
+        return {**payment, **payment_changes}, True
 
     return run(transaction)

@@ -14,7 +14,7 @@ class PaymentResponse(BaseModel):
     sessionId: str
     vehicleNumber: str
     slotId: str
-    amount: int  # amount of this bill (what is still due, or what was paid)
+    amount: int  # the amount of this bill
     currency: str
     hourlyRate: int
     durationSeconds: int
@@ -24,3 +24,11 @@ class PaymentResponse(BaseModel):
     paidAt: datetime | None = None
     createdAt: datetime
     updatedAt: datetime
+
+
+class MockPaymentResponse(PaymentResponse):
+    """Returned by the mock-pay endpoint: the payment plus the gate decision."""
+
+    openGate: bool
+    sessionStatus: str  # "completed"
+    message: str

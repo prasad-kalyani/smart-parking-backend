@@ -11,6 +11,8 @@ from src.slots import models as slot_models  # reuse Feature 2
 
 # A walk-in cannot take a slot that someone has reserved starting within this time.
 RESERVATION_BUFFER = timedelta(minutes=30)
+# After paying, the vehicle has this long to reach the exit gate.
+EXIT_GRACE = timedelta(minutes=15)
 
 
 def create_session(payload: SessionCreate) -> dict:
@@ -42,10 +44,6 @@ def get_session(session_id: str) -> dict:
 # ---------------------------------------------------------------------------
 # Entry and exit
 # ---------------------------------------------------------------------------
-
-def calculate_duration_seconds(entry_time: datetime, now: datetime) -> int:
-    return max(0, int((now - entry_time).total_seconds()))
-
 
 def _slot_is_reserved_soon(slot_id: str, now: datetime) -> bool:
     """True if an active reservation covers this slot now or within the buffer."""
@@ -150,24 +148,26 @@ def process_exit(upload: UploadFile) -> dict:
             event, False, "plate_not_recognized",
             "Plate not clearly recognized. Please reposition the vehicle and try again.",
         )
+    plate = event["plate"]
+    now = datetime.now(timezone.utc)
 
-    session = models.get_active_session_for_vehicle(event["plate"])
+    session = models.get_active_session_for_vehicle(plate)
+
     if session is None:
+        # No active session. Maybe the vehicle has just paid: paying completes the
+        # session, so look for a recently completed one that has not used the gate yet.
+        paid_session = models.find_session_awaiting_exit(plate, now - EXIT_GRACE)
+        if paid_session is not None and models.mark_exit_gate_opened(paid_session["sessionId"]):
+            duration_seconds = payments_controller.calculate_duration_seconds(
+                paid_session["entryTime"], paid_session["exitTime"]
+            )
+            return _exit_result(event, True, "exit_allowed", "Payment verified. Exit allowed.",
+                                paid_session, duration_seconds)
         return _exit_result(event, False, "no_active_session", "No active parking session found for this vehicle.")
 
-    # Work out what this stay costs NOW and what has already been paid, using
-    # only server-side data.
-    duration_seconds = calculate_duration_seconds(session["entryTime"], datetime.now(timezone.utc))
+    # Active session: it has not been paid. Create (or refresh) the bill. Gate stays closed.
+    duration_seconds = payments_controller.calculate_duration_seconds(session["entryTime"], now)
     fee_now = payments_controller.calculate_fee(duration_seconds)
-    already_paid = payments_controller.amount_already_paid(session["sessionId"])
-
-    if already_paid >= fee_now:
-        # Payment check passed: only now is the session completed and the gate opened.
-        models.complete_session(session["sessionId"])
-        completed = models.get_session(session["sessionId"])
-        return _exit_result(event, True, "exit_allowed", "Payment verified. Exit allowed.", completed, duration_seconds)
-
-    # Not fully paid: create (or refresh) a bill for the amount still due. Gate stays closed.
-    bill = payments_controller.request_payment(session, duration_seconds, fee_now - already_paid)
+    bill = payments_controller.request_payment(session, duration_seconds, fee_now)
     message = f"Payment of {bill['amount']} {bill['currency']} is required before exit."
     return _exit_result(event, False, "payment_required", message, session, duration_seconds, bill)

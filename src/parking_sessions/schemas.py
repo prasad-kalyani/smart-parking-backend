@@ -31,7 +31,8 @@ class SessionResponse(BaseModel):
     slotId: str
     status: str  # "active" or "completed"
     entryTime: datetime
-    exitTime: datetime | None = None
+    exitTime: datetime | None = None  # when the session was completed (paid)
+    exitGateOpenedAt: datetime | None = None  # when the physical exit gate was opened
     updatedAt: datetime
 
 

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Response
 
 from src.auth import get_current_user_id
 from src.payments import controller
-from src.payments.schemas import MockPaymentRequest, PaymentResponse
+from src.payments.schemas import MockPaymentRequest, MockPaymentResponse, PaymentResponse
 
 router = APIRouter(prefix="/payments", tags=["Payments (mock)"])
 
@@ -12,7 +12,7 @@ def get_payment(payment_id: str, user_id: str = Depends(get_current_user_id)):
     return controller.get_payment(payment_id)
 
 
-@router.post("/{payment_id}/mock-pay", response_model=PaymentResponse, status_code=201)
+@router.post("/{payment_id}/mock-pay", response_model=MockPaymentResponse, status_code=201)
 def mock_pay(
     payment_id: str,
     payload: MockPaymentRequest,
@@ -21,8 +21,10 @@ def mock_pay(
 ):
     """MOCK PAYMENT FOR DEMONSTRATION ONLY. No real money is moved.
 
-    The amount must match the server's bill. Repeating the request for a bill
-    that is already paid returns the same payment (200) and records nothing new.
+    On success the bill is marked paid AND the parking session is completed in
+    one transaction, and the response has openGate true. The amount must match
+    the server's bill. Repeating the request for a bill that is already paid
+    returns the same payment (200) and records nothing new.
     """
     payment, newly_paid = controller.mock_pay(payment_id, user_id, payload)
     if not newly_paid:

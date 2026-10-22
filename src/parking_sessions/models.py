@@ -31,7 +31,8 @@ def build_session_document(vehicle_number: str, slot_id: str) -> dict:
         "slotId": slot_id,
         "status": "active",
         "entryTime": now,
-        "exitTime": None,
+        "exitTime": None,  # set when the session is completed (paid)
+        "exitGateOpenedAt": None,  # set when the physical exit gate is opened
         "updatedAt": now,
     }
 
@@ -70,6 +71,43 @@ def get_active_session_for_vehicle(vehicle_number: str) -> dict | None:
     return snapshots[0].to_dict() if snapshots else None
 
 
+def find_session_awaiting_exit(vehicle_number: str, completed_since: datetime) -> dict | None:
+    """A session completed (paid) since `completed_since` whose exit gate has not opened yet."""
+    query = _sessions().where(filter=FieldFilter("vehicleNumber", "==", vehicle_number)).where(
+        filter=FieldFilter("status", "==", "completed")
+    )
+    waiting = [
+        session
+        for session in (snapshot.to_dict() for snapshot in query.stream())
+        if session.get("exitGateOpenedAt") is None
+        and session.get("exitTime") is not None
+        and session["exitTime"] >= completed_since
+    ]
+    return max(waiting, key=lambda s: s["exitTime"]) if waiting else None
+
+
+def mark_exit_gate_opened(session_id: str) -> bool:
+    """Record that the exit gate opened for this session. True only the FIRST time.
+
+    A transaction makes sure two simultaneous requests cannot both succeed,
+    so one payment can open the gate only once.
+    """
+    db = get_db()
+    ref = _sessions().document(session_id)
+    transaction = db.transaction()
+
+    @firestore.transactional
+    def run(transaction):
+        session = ref.get(transaction=transaction).to_dict()
+        if session is None or session.get("exitGateOpenedAt") is not None:
+            return False
+        now = datetime.now(timezone.utc)
+        transaction.update(ref, {"exitGateOpenedAt": now, "updatedAt": now})
+        return True
+
+    return run(transaction)
+
+
 def list_sessions(status: str | None = None) -> list[dict]:
     if status is None:
         snapshots = _sessions().stream()
@@ -81,9 +119,10 @@ def list_sessions(status: str | None = None) -> list[dict]:
 
 
 def complete_session(session_id: str) -> None:
-    """Mark a session completed. Not exposed as an endpoint yet.
+    """Mark a session completed without any payment checks.
 
-    The payment feature (7) will call this once the required checks have passed.
+    The app never calls this: paying a bill completes the session inside the
+    payment transaction. It is kept as a simple helper for tests.
     """
     now = datetime.now(timezone.utc)
     _sessions().document(session_id).update(
