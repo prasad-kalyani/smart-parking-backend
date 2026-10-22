@@ -21,7 +21,9 @@ def create_session(payload: SessionCreate) -> dict:
     if slot is None:
         raise HTTPException(status_code=404, detail=f"Slot {payload.slotId} not found")
     if not slot["isEnabled"]:
-        raise HTTPException(status_code=400, detail=f"Slot {payload.slotId} is not enabled")
+        raise HTTPException(
+            status_code=400, detail=f"Slot {payload.slotId} is not enabled"
+        )
 
     data = models.build_session_document(payload.vehicleNumber, payload.slotId)
     try:
@@ -46,10 +48,14 @@ def get_session(session_id: str) -> dict:
 # Entry and exit
 # ---------------------------------------------------------------------------
 
+
 def _slot_is_reserved_soon(slot_id: str, now: datetime) -> bool:
     """True if an active reservation covers this slot now or within the buffer."""
     for reservation in reservation_models.list_active_for_slot(slot_id):
-        if reservation["startTime"] <= now + RESERVATION_BUFFER and reservation["endTime"] > now:
+        if (
+            reservation["startTime"] <= now + RESERVATION_BUFFER
+            and reservation["endTime"] > now
+        ):
             return True
     return False
 
@@ -70,7 +76,9 @@ def _choose_slot(now: datetime) -> str | None:
     return None
 
 
-def _entry_result(event: dict, open_gate: bool, reason: str, message: str, session: dict | None = None) -> dict:
+def _entry_result(
+    event: dict, open_gate: bool, reason: str, message: str, session: dict | None = None
+) -> dict:
     return {
         "openGate": open_gate,
         "reason": reason,
@@ -100,11 +108,21 @@ def _open_entry_gate(session_id: str) -> bool:
 def _finish_entry(event: dict, session: dict) -> dict:
     """The session is stored: tell the entry gate to open and report what happened."""
     if _open_entry_gate(session["sessionId"]):
-        return _entry_result(event, True, "entry_allowed",
-                             f"Entry allowed. Please park in slot {session['slotId']}.", session)
-    return _entry_result(event, False, "gate_command_failed",
-                         "Your parking session was created, but the gate command could not be sent. "
-                         "Please present the vehicle again.", session)
+        return _entry_result(
+            event,
+            True,
+            "entry_allowed",
+            f"Entry allowed. Please park in slot {session['slotId']}.",
+            session,
+        )
+    return _entry_result(
+        event,
+        False,
+        "gate_command_failed",
+        "Your parking session was created, but the gate command could not be sent. "
+        "Please present the vehicle again.",
+        session,
+    )
 
 
 def process_entry(upload: UploadFile) -> dict:
@@ -112,7 +130,9 @@ def process_entry(upload: UploadFile) -> dict:
     event = recognition_controller.recognize_plate(upload)
     if event["status"] != "recognized":
         return _entry_result(
-            event, False, "plate_not_recognized",
+            event,
+            False,
+            "plate_not_recognized",
             "Plate not clearly recognized. Please reposition the vehicle and try again.",
         )
     plate = event["plate"]
@@ -123,23 +143,36 @@ def process_entry(upload: UploadFile) -> dict:
     if existing is not None:
         # An earlier attempt may have stored the session but failed to send the gate
         # command. Retry the command (never create a second session), within the window.
-        if existing.get("entryGateCommandSentAt") is None and existing["entryTime"] >= now - ENTRY_COMMAND_WINDOW:
+        if (
+            existing.get("entryGateCommandSentAt") is None
+            and existing["entryTime"] >= now - ENTRY_COMMAND_WINDOW
+        ):
             return _finish_entry(event, existing)
-        return _entry_result(event, False, "vehicle_already_inside",
-                             "This vehicle already has an active parking session.")
+        return _entry_result(
+            event,
+            False,
+            "vehicle_already_inside",
+            "This vehicle already has an active parking session.",
+        )
 
     # Step 3: find a free slot.
     slot_id = _choose_slot(now)
     if slot_id is None:
-        return _entry_result(event, False, "no_slot_available", "No parking slot is available right now.")
+        return _entry_result(
+            event, False, "no_slot_available", "No parking slot is available right now."
+        )
 
     # Step 4: store the session (atomic check inside).
     session = models.build_session_document(plate, slot_id)
     try:
         models.create_session_atomic(session)
     except models.SessionConflict:
-        return _entry_result(event, False, "slot_conflict",
-                             "The slot was taken at the same moment. Please try again.")
+        return _entry_result(
+            event,
+            False,
+            "slot_conflict",
+            "The slot was taken at the same moment. Please try again.",
+        )
 
     # Step 5: the data is stored, so only NOW is the entry gate told to open.
     return _finish_entry(event, session)
@@ -165,8 +198,11 @@ def _exit_result(
         "entryTime": session["entryTime"] if session else None,
         "exitTime": session.get("exitTime") if session else None,
         "durationSeconds": duration_seconds,
-        "durationMinutes": duration_seconds // 60 if duration_seconds is not None else None,
+        "durationMinutes": (
+            duration_seconds // 60 if duration_seconds is not None else None
+        ),
         "paymentId": bill["paymentId"] if bill else None,
+        "paymentCode": bill.get("paymentCode") if bill else None,
         "amountDue": bill["amount"] if bill else None,
         "currency": bill["currency"] if bill else None,
     }
@@ -176,7 +212,9 @@ def process_exit(upload: UploadFile) -> dict:
     event = recognition_controller.recognize_plate(upload)
     if event["status"] != "recognized":
         return _exit_result(
-            event, False, "plate_not_recognized",
+            event,
+            False,
+            "plate_not_recognized",
             "Plate not clearly recognized. Please reposition the vehicle and try again.",
         )
     plate = event["plate"]
@@ -188,24 +226,45 @@ def process_exit(upload: UploadFile) -> dict:
         # No active session. Paying completes the session and sends the MQTT open
         # command. If that command could not be sent, the paid vehicle can be
         # recognized again here, and we retry it.
-        paid_session = models.find_session_awaiting_exit(plate, now - payments_controller.GATE_COMMAND_WINDOW)
+        paid_session = models.find_session_awaiting_exit(
+            plate, now - payments_controller.GATE_COMMAND_WINDOW
+        )
         if paid_session is None:
-            return _exit_result(event, False, "no_active_session",
-                                "No active parking session found for this vehicle.")
+            return _exit_result(
+                event,
+                False,
+                "no_active_session",
+                "No active parking session found for this vehicle.",
+            )
 
         duration_seconds = payments_controller.calculate_duration_seconds(
             paid_session["entryTime"], paid_session["exitTime"]
         )
         if payments_controller.open_exit_gate(paid_session["sessionId"]):
-            return _exit_result(event, True, "exit_allowed", "Payment verified. Exit gate command sent.",
-                                paid_session, duration_seconds)
-        return _exit_result(event, False, "gate_command_failed",
-                            "Payment verified, but the gate command could not be sent. Please contact staff.",
-                            paid_session, duration_seconds)
+            return _exit_result(
+                event,
+                True,
+                "exit_allowed",
+                "Payment verified. Exit gate command sent.",
+                paid_session,
+                duration_seconds,
+            )
+        return _exit_result(
+            event,
+            False,
+            "gate_command_failed",
+            "Payment verified, but the gate command could not be sent. Please contact staff.",
+            paid_session,
+            duration_seconds,
+        )
 
     # Active session: it has not been paid. Create (or refresh) the bill. Nothing is sent to the gate.
-    duration_seconds = payments_controller.calculate_duration_seconds(session["entryTime"], now)
+    duration_seconds = payments_controller.calculate_duration_seconds(
+        session["entryTime"], now
+    )
     fee_now = payments_controller.calculate_fee(duration_seconds)
     bill = payments_controller.request_payment(session, duration_seconds, fee_now)
     message = f"Payment of {bill['amount']} {bill['currency']} is required before exit."
-    return _exit_result(event, False, "payment_required", message, session, duration_seconds, bill)
+    return _exit_result(
+        event, False, "payment_required", message, session, duration_seconds, bill
+    )

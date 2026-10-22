@@ -1,10 +1,29 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Path, Response
 
-from src.auth import get_current_user_id
+from src.auth import get_current_user_id, require_admin
 from src.payments import controller
-from src.payments.schemas import MockPaymentRequest, MockPaymentResponse, PaymentResponse
+from src.payments.schemas import MockPaymentRequest, MockPaymentResponse, PaymentResponse, PendingBillResponse
 
 router = APIRouter(prefix="/payments", tags=["Payments (mock)"])
+
+
+# NOTE: fixed paths like /pending must be declared before /{payment_id}.
+@router.get("/pending", response_model=list[PendingBillResponse])
+def list_pending_bills(admin_id: str = Depends(require_admin)):
+    """Admin screen at the parking lot: unpaid bills with their 6-digit codes."""
+    return controller.list_pending_bills()
+
+
+@router.get("/code/{code}", response_model=PaymentResponse)
+def lookup_by_code(
+    code: str = Path(pattern=r"^[0-9]{6}$"),
+    user_id: str = Depends(get_current_user_id),
+):
+    """The user enters the 6-digit code shown at the parking lot and sees their bill.
+
+    Five wrong codes lock the user out for ten minutes.
+    """
+    return controller.lookup_by_code(code, user_id)
 
 
 @router.get("/{payment_id}", response_model=PaymentResponse)

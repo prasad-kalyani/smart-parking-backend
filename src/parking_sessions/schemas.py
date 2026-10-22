@@ -31,10 +31,14 @@ class SessionResponse(BaseModel):
     slotId: str
     status: str  # "active" or "completed"
     entryTime: datetime
-    entryGateCommandSentAt: datetime | None = None  # when the MQTT open command was sent at entry
+    entryGateCommandSentAt: datetime | None = (
+        None  # when the MQTT open command was sent at entry
+    )
     exitTime: datetime | None = None  # when the session was completed (paid)
     paymentId: str | None = None  # the payment that completed the session
-    gateCommandSentAt: datetime | None = None  # when the MQTT open command was sent at EXIT
+    gateCommandSentAt: datetime | None = (
+        None  # when the MQTT open command was sent at EXIT
+    )
     updatedAt: datetime
 
 
@@ -78,5 +82,6 @@ class ExitResponse(BaseModel):
     durationMinutes: int | None = None
     # Filled in when payment_required:
     paymentId: str | None = None
+    paymentCode: str | None = None  # the 6-digit code to show on a display at the gate
     amountDue: int | None = None
     currency: str | None = None

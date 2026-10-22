@@ -6,7 +6,7 @@ from firebase_admin import auth
 from firebase_admin.exceptions import FirebaseError
 
 from src.config import init_firebase, settings
- 
+
 # auto_error=False lets us return our own clear 401 when credentials are missing.
 bearer_scheme = HTTPBearer(auto_error=False)
 device_key_header = APIKeyHeader(name="X-Device-Key", auto_error=False)
@@ -38,6 +38,14 @@ def get_current_user_id(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return decoded["uid"]
+
+
+def require_admin(user_id: str = Depends(get_current_user_id)) -> str:
+    """Allow only the Firebase accounts listed in ADMIN_UIDS (a simple allowlist)."""
+    admin_ids = {uid.strip() for uid in settings.admin_uids.split(",") if uid.strip()}
+    if user_id not in admin_ids:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user_id
 
 
 def require_device_key(api_key: str | None = Depends(device_key_header)) -> None:

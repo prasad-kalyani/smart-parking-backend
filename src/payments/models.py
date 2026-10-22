@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import secrets
+from datetime import datetime, timedelta, timezone
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -7,6 +8,7 @@ from src.config import get_db, settings
 from src.parking_sessions.models import COLLECTION as SESSIONS_COLLECTION
 
 COLLECTION = "payments"  # each document is one bill: "pending" until it is paid
+ATTEMPTS_COLLECTION = "paymentCodeAttempts"  # wrong-code counter, one document per user
 
 
 class PaymentNotFound(Exception):
@@ -36,7 +38,23 @@ def _sessions():
     return get_db().collection(SESSIONS_COLLECTION)
 
 
-def build_payment_document(session: dict, duration_seconds: int, amount_due: int) -> dict:
+def _attempts():
+    return get_db().collection(ATTEMPTS_COLLECTION)
+
+
+def generate_unique_code() -> str:
+    """A random 6-digit code that no pending bill is currently using."""
+    for _ in range(10):
+        code = f"{secrets.randbelow(1_000_000):06d}"  # e.g. "048213"
+        query = _payments().where(filter=FieldFilter("paymentCode", "==", code)).where(
+            filter=FieldFilter("status", "==", "pending")
+        )
+        if not list(query.stream()):
+            return code
+    raise RuntimeError("Could not generate a unique payment code")
+
+
+def build_payment_document(session: dict, duration_seconds: int, amount_due: int, payment_code: str) -> dict:
     """The structure of one document in the payments collection."""
     now = datetime.now(timezone.utc)  # server-generated timestamp
     return {
@@ -47,6 +65,8 @@ def build_payment_document(session: dict, duration_seconds: int, amount_due: int
         "currency": settings.parking_currency,
         "hourlyRate": settings.parking_hourly_rate,
         "durationSeconds": duration_seconds,
+        "paymentCode": payment_code,
+        "codeExpiresAt": now + timedelta(minutes=settings.payment_code_minutes),
         "status": "pending",
         "method": None,
         "paidBy": None,
@@ -61,9 +81,33 @@ def get_payment(payment_id: str) -> dict | None:
     return snapshot.to_dict() if snapshot.exists else None
 
 
+def find_pending_by_code(code: str, now: datetime) -> dict | None:
+    """The unpaid, unexpired bill that uses this code, or None."""
+    query = _payments().where(filter=FieldFilter("paymentCode", "==", code)).where(
+        filter=FieldFilter("status", "==", "pending")
+    )
+    for snapshot in query.stream():
+        bill = snapshot.to_dict()
+        if bill.get("codeExpiresAt") is not None and bill["codeExpiresAt"] > now:
+            return bill
+    return None
+
+
+def list_pending_bills(now: datetime) -> list[dict]:
+    """All unpaid bills whose code has not expired, newest first."""
+    query = _payments().where(filter=FieldFilter("status", "==", "pending"))
+    bills = [
+        bill
+        for bill in (snapshot.to_dict() for snapshot in query.stream())
+        if bill.get("codeExpiresAt") is not None and bill["codeExpiresAt"] > now
+    ]
+    return sorted(bills, key=lambda b: b["updatedAt"], reverse=True)
+
+
 def upsert_pending_bill(data: dict) -> dict:
     """Create the session's pending bill, or refresh it if one already exists.
 
+    A refreshed bill keeps its code but gets a new expiry time.
     Runs in a transaction so two simultaneous exit attempts cannot
     create two pending bills for the same session.
     """
@@ -84,6 +128,8 @@ def upsert_pending_bill(data: dict) -> dict:
                 "durationSeconds": data["durationSeconds"],
                 "hourlyRate": data["hourlyRate"],
                 "currency": data["currency"],
+                "paymentCode": bill.get("paymentCode") or data["paymentCode"],
+                "codeExpiresAt": data["codeExpiresAt"],
                 "updatedAt": data["updatedAt"],
             }
             transaction.update(_payments().document(bill["paymentId"]), changes)
@@ -150,3 +196,34 @@ def pay_and_complete_session_atomic(payment_id: str, amount: int, user_id: str, 
         return {**payment, **payment_changes}, True
 
     return run(transaction)
+
+
+# ---------------------------------------------------------------------------
+# Wrong-code counter (protects the 6-digit codes from guessing)
+# ---------------------------------------------------------------------------
+
+def is_locked_out(user_id: str, now: datetime, max_attempts: int, window: timedelta) -> bool:
+    snapshot = _attempts().document(user_id).get()
+    if not snapshot.exists:
+        return False
+    record = snapshot.to_dict()
+    return record["failedCount"] >= max_attempts and record["windowStart"] > now - window
+
+
+def record_failed_attempt(user_id: str, now: datetime, window: timedelta) -> None:
+    ref = _attempts().document(user_id)
+    snapshot = ref.get()
+    if not snapshot.exists:
+        ref.create({"failedCount": 1, "windowStart": now})
+        return
+    record = snapshot.to_dict()
+    if record["windowStart"] > now - window:
+        ref.update({"failedCount": record["failedCount"] + 1})
+    else:  # the old window is over: start counting again
+        ref.update({"failedCount": 1, "windowStart": now})
+
+
+def clear_failed_attempts(user_id: str) -> None:
+    ref = _attempts().document(user_id)
+    if ref.get().exists:
+        ref.update({"failedCount": 0})

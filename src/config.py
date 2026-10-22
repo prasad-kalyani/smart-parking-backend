@@ -25,6 +25,13 @@ class Settings(BaseSettings):
     parking_hourly_rate: int = Field(default=20, gt=0)
     parking_currency: str = "INR"
 
+    # Admin dashboard users: comma-separated Firebase UIDs (empty = nobody is admin)
+    admin_uids: str = ""
+
+    # How long a 6-digit payment code stays valid after it is shown
+    payment_code_minutes: int = Field(default=15, gt=0)
+
+    
     # MQTT broker used to send commands to the gate ESP32
     mqtt_host: str = ""  # empty = MQTT not configured
     mqtt_port: int = 8883

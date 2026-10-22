@@ -33,3 +33,15 @@ class MockPaymentResponse(PaymentResponse):
     gateCommandSent: bool  # same value, named for clarity
     sessionStatus: str  # "completed" once paid
     message: str
+
+
+class PendingBillResponse(BaseModel):
+    """One unpaid bill with its code, for the admin screen at the parking lot."""
+
+    paymentCode: str
+    vehicleNumber: str
+    slotId: str
+    amount: int
+    currency: str
+    durationSeconds: int
+    codeExpiresAt: datetime

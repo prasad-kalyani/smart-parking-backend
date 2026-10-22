@@ -106,6 +106,9 @@ def client(monkeypatch):
     monkeypatch.setattr("src.config.settings.parking_currency", "INR")
     monkeypatch.setattr("src.config.settings.mqtt_exit_gate_topic", "test/gate/exit")
 
+    monkeypatch.setattr("src.config.settings.admin_uids", "admin1")
+    monkeypatch.setattr("src.config.settings.payment_code_minutes", 15)
+
     # Never talk to a real MQTT broker in tests: record messages instead.
     published = []
     monkeypatch.setattr(

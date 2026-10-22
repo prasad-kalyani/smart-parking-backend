@@ -11,6 +11,9 @@ from src.payments.schemas import MockPaymentRequest
 
 # After paying, the exit gate command may still be (re)sent for this long.
 GATE_COMMAND_WINDOW = timedelta(minutes=15)
+# Wrong 6-digit codes allowed per user, and how long the lockout lasts.
+MAX_FAILED_CODE_ATTEMPTS = 5
+CODE_LOCKOUT = timedelta(minutes=10)
 
 
 def calculate_duration_seconds(entry_time: datetime, now: datetime) -> int:
@@ -28,8 +31,8 @@ def fee_for_stay(entry_time: datetime, now: datetime) -> int:
 
 
 def request_payment(session: dict, duration_seconds: int, amount_due: int) -> dict:
-    """Create (or refresh) the session's pending bill."""
-    data = models.build_payment_document(session, duration_seconds, amount_due)
+    """Create (or refresh) the session's pending bill and its 6-digit code."""
+    data = models.build_payment_document(session, duration_seconds, amount_due, models.generate_unique_code())
     return models.upsert_pending_bill(data)
 
 
@@ -38,6 +41,26 @@ def get_payment(payment_id: str) -> dict:
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found")
     return payment
+
+
+def lookup_by_code(code: str, user_id: str) -> dict:
+    """Find the unpaid bill for a 6-digit code. Wrong codes are counted per user."""
+    now = datetime.now(timezone.utc)
+    if models.is_locked_out(user_id, now, MAX_FAILED_CODE_ATTEMPTS, CODE_LOCKOUT):
+        raise HTTPException(status_code=429, detail="Too many wrong codes. Please try again in a few minutes.")
+
+    payment = models.find_pending_by_code(code, now)
+    if payment is None:
+        models.record_failed_attempt(user_id, now, CODE_LOCKOUT)
+        # Same message for "wrong" and "expired" so nothing is revealed.
+        raise HTTPException(status_code=404, detail="Invalid or expired code")
+
+    models.clear_failed_attempts(user_id)
+    return payment
+
+
+def list_pending_bills() -> list[dict]:
+    return models.list_pending_bills(datetime.now(timezone.utc))
 
 
 def open_exit_gate(session_id: str) -> bool:
