@@ -87,3 +87,13 @@ def cancel_reservation(reservation_id: str) -> None:
     _reservations().document(reservation_id).update(
         {"status": "cancelled", "cancelledAt": now, "updatedAt": now}
     )
+
+def list_not_ended(now: datetime) -> list[dict]:
+    """Reservations that have not ended yet and are not cancelled."""
+    # A range filter on one field needs no custom Firestore index.
+    query = _reservations().where(filter=FieldFilter("endTime", ">", now))
+    return [
+        reservation
+        for reservation in (snapshot.to_dict() for snapshot in query.stream())
+        if reservation["status"] == "active"
+    ]

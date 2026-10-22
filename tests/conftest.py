@@ -47,9 +47,23 @@ class FakeQuery:
     def stream(self, transaction=None):
         results = []
         for data in self.store.values():
-            if all(data.get(f.field_path) == f.value for f in self.filters):
+            if all(self._matches(data, f) for f in self.filters):
                 results.append(FakeSnapshot(data))
         return results
+
+    @staticmethod
+    def _matches(data, f):
+        value = data.get(f.field_path)
+        if f.op_string == "==":
+            return value == f.value
+        # Like Firestore, a missing or null field never matches a range filter.
+        if value is None:
+            return False
+        if f.op_string == ">":
+            return value > f.value
+        if f.op_string == ">=":
+            return value >= f.value
+        raise NotImplementedError(f"fake query does not support {f.op_string}")
 
 
 class FakeCollection(FakeQuery):

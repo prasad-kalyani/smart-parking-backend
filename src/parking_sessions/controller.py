@@ -60,19 +60,28 @@ def _slot_is_reserved_soon(slot_id: str, now: datetime) -> bool:
     return False
 
 
+def slot_state(slot: dict, slots_in_use: set[str], now: datetime) -> str:
+    """One word for what a slot is right now: disabled, occupied, reserved or available.
+
+    Entry uses this to pick a slot and the dashboard uses it to show the same
+    state, so the two can never disagree.
+    """
+    if not slot["isEnabled"]:
+        return "disabled"
+    # "occupied": the sensor sees a car (set by hardware) or an active session holds the slot.
+    if slot["isOccupied"] or slot["slotId"] in slots_in_use:
+        return "occupied"
+    if _slot_is_reserved_soon(slot["slotId"], now):
+        return "reserved"
+    return "available"
+
+
 def _choose_slot(now: datetime) -> str | None:
-    """Pick the first slot (S1, S2, ...) that can safely take a new vehicle."""
+    """Pick the first slot (S1, S2, ...) that is available."""
     slots_in_use = {s["slotId"] for s in models.list_sessions("active")}
     for slot in slot_models.list_slots():  # already sorted by slotId
-        if not slot["isEnabled"]:
-            continue
-        if slot["isOccupied"]:  # physical sensor state, set by hardware
-            continue
-        if slot["slotId"] in slots_in_use:
-            continue
-        if _slot_is_reserved_soon(slot["slotId"], now):
-            continue
-        return slot["slotId"]
+        if slot_state(slot, slots_in_use, now) == "available":
+            return slot["slotId"]
     return None
 
 

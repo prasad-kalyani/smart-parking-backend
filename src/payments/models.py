@@ -227,3 +227,13 @@ def clear_failed_attempts(user_id: str) -> None:
     ref = _attempts().document(user_id)
     if ref.get().exists:
         ref.update({"failedCount": 0})
+
+def list_paid_since(since: datetime) -> list[dict]:
+    """Bills that were paid at or after `since`."""
+    # Unpaid bills have paidAt = None, which a range filter never matches.
+    query = _payments().where(filter=FieldFilter("paidAt", ">=", since))
+    return [
+        payment
+        for payment in (snapshot.to_dict() for snapshot in query.stream())
+        if payment["status"] == "paid"
+    ]
