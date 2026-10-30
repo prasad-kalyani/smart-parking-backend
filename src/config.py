@@ -1,14 +1,11 @@
 import base64
 import json
-import logging
-import os
+from pathlib import Path
 
 import firebase_admin
 from firebase_admin import credentials, firestore
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-logger = logging.getLogger("smart_parking")
 
 
 class Settings(BaseSettings):
@@ -18,7 +15,9 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = False
     firebase_credentials_path: str = "serviceAccountKey.json"
-    firebase_credentials_json: str = ""  # Full JSON string or base64-encoded JSON for Vercel/cloud hosting
+    firebase_credentials_json: str = ""
+    firebase_credentials_base64: str = ""
+
     # Secret shared with trusted devices/staff tools. Set it in .env.
     device_api_key: str = ""
 
@@ -60,50 +59,53 @@ _db = None
 
 
 def init_firebase() -> None:
-    """Start the Firebase Admin SDK once, using env JSON or the service-account key file."""
-    if not firebase_admin._apps:
-        # 1. Prefer inline JSON string in FIREBASE_CREDENTIALS_JSON env var (ideal for Vercel/cloud hosting)
-        if settings.firebase_credentials_json:
-            raw_val = settings.firebase_credentials_json.strip()
-            # If wrapped in quotes, unwrap
-            if (raw_val.startswith('"') and raw_val.endswith('"')) or (raw_val.startswith("'") and raw_val.endswith("'")):
-                raw_val = raw_val[1:-1]
+    """Start the Firebase Admin SDK once.
+
+    Supports:
+    1. FIREBASE_CREDENTIALS_JSON env var (raw JSON string or base64 encoded) - ideal for Vercel/Cloud.
+    2. FIREBASE_CREDENTIALS_BASE64 env var.
+    3. Local serviceAccountKey.json file path - ideal for local dev.
+    """
+    if firebase_admin._apps:
+        return
+
+    cert = None
+    if settings.firebase_credentials_json and settings.firebase_credentials_json.strip():
+        raw = settings.firebase_credentials_json.strip()
+        if raw.startswith("{"):
             try:
-                cert_dict = json.loads(raw_val)
-                cred = credentials.Certificate(cert_dict)
-                firebase_admin.initialize_app(cred)
-                logger.info("Firebase initialized using FIREBASE_CREDENTIALS_JSON environment variable")
-                return
+                cert = json.loads(raw)
             except Exception:
-                try:
-                    # Attempt base64 decode if plain JSON parsing failed
-                    decoded_bytes = base64.b64decode(raw_val)
-                    cert_dict = json.loads(decoded_bytes.decode("utf-8"))
-                    cred = credentials.Certificate(cert_dict)
-                    firebase_admin.initialize_app(cred)
-                    logger.info("Firebase initialized using base64 FIREBASE_CREDENTIALS_JSON environment variable")
-                    return
-                except Exception as b64_err:
-                    logger.warning("Could not parse FIREBASE_CREDENTIALS_JSON: %s", b64_err)
+                pass
+        else:
+            try:
+                decoded = base64.b64decode(raw).decode("utf-8")
+                cert = json.loads(decoded)
+            except Exception:
+                pass
 
-        # 2. Check if credentials file exists on disk (standard local development)
-        if os.path.exists(settings.firebase_credentials_path):
-            cred = credentials.Certificate(settings.firebase_credentials_path)
-            firebase_admin.initialize_app(cred)
-            logger.info("Firebase initialized using credentials file: %s", settings.firebase_credentials_path)
-            return
-
-        # 3. Fallback to Google Cloud Application Default Credentials if running in GCP environment
+    if cert is None and settings.firebase_credentials_base64 and settings.firebase_credentials_base64.strip():
         try:
-            cred = credentials.ApplicationDefault()
-            firebase_admin.initialize_app(cred)
-            logger.info("Firebase initialized using Application Default Credentials")
-            return
+            decoded = base64.b64decode(settings.firebase_credentials_base64.strip()).decode("utf-8")
+            cert = json.loads(decoded)
         except Exception:
-            raise FileNotFoundError(
-                f"Firebase service account not found: file '{settings.firebase_credentials_path}' does not exist, "
-                "and FIREBASE_CREDENTIALS_JSON environment variable is not set."
-            )
+            pass
+
+    if cert is not None:
+        cred = credentials.Certificate(cert)
+        firebase_admin.initialize_app(cred)
+        return
+
+    key_path = Path(settings.firebase_credentials_path)
+    if key_path.is_file():
+        cred = credentials.Certificate(str(key_path))
+        firebase_admin.initialize_app(cred)
+        return
+
+    raise FileNotFoundError(
+        f"Firebase credentials not found. Provide FIREBASE_CREDENTIALS_JSON or FIREBASE_CREDENTIALS_BASE64 "
+        f"environment variable, or put {settings.firebase_credentials_path} in the project root."
+    )
 
 
 def get_db():
