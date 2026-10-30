@@ -68,3 +68,30 @@ def test_occupancy_cannot_be_changed_through_update(client):
     make_slot(client)
     client.patch("/slots/S1", json={"isOccupied": True, "label": "A"})
     assert client.get("/slots/S1").json()["isOccupied"] is False
+
+
+def test_update_slot_occupancy_direct_api(client):
+    make_slot(client)
+    # Set occupied to true
+    res = client.patch("/slots/S1/occupancy", json={"isOccupied": True})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["isOccupied"] is True
+    assert body["isAvailable"] is False
+
+    # Set occupied back to false
+    res2 = client.patch("/slots/S1/occupancy", json={"isOccupied": False})
+    assert res2.status_code == 200
+    body2 = res2.json()
+    assert body2["isOccupied"] is False
+    assert body2["isAvailable"] is True
+
+
+def test_update_slot_occupancy_missing_slot_returns_404(client):
+    assert client.patch("/slots/S99/occupancy", json={"isOccupied": True}).status_code == 404
+
+
+def test_update_slot_occupancy_invalid_body_returns_422(client):
+    make_slot(client)
+    assert client.patch("/slots/S1/occupancy", json={}).status_code == 422
+    assert client.patch("/slots/S1/occupancy", json={"isOccupied": "not-a-bool"}).status_code == 422

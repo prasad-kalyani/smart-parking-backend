@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException, UploadFile
 
 from src import mqtt_client
+from src.config import settings
 from src.parking_sessions import models
 from src.parking_sessions.schemas import SessionCreate
 from src.payments import controller as payments_controller  # reuse Feature 7
@@ -101,6 +102,20 @@ def _entry_result(
     }
 
 
+import logging
+
+logger = logging.getLogger("smart_parking")
+
+
+def reset_active_sessions() -> dict:
+    """Helper to close all active sessions for testing and development."""
+    active = models.list_sessions("active")
+    for s in active:
+        models.complete_session(s["sessionId"])
+    logger.info("Closed %d active sessions", len(active))
+    return {"message": f"Closed {len(active)} active sessions", "clearedCount": len(active)}
+
+
 def _open_entry_gate(session_id: str) -> bool:
     """Send the MQTT 'open' command for the entry gate. True if the broker accepted it.
 
@@ -108,7 +123,17 @@ def _open_entry_gate(session_id: str) -> bool:
     """
     try:
         mqtt_client.send_entry_gate_open(session_id)
-    except mqtt_client.MqttPublishError:
+        logger.info(
+            "Published entry gate OPEN command for session %s to topic %s",
+            session_id,
+            settings.mqtt_entry_gate_topic,
+        )
+    except mqtt_client.MqttPublishError as error:
+        logger.error(
+            "Failed to publish MQTT entry gate command for session %s: %s",
+            session_id,
+            error,
+        )
         return False
     models.mark_entry_gate_command_sent(session_id)
     return True
@@ -135,9 +160,11 @@ def _finish_entry(event: dict, session: dict) -> dict:
 
 
 def process_entry(upload: UploadFile) -> dict:
+    logger.info("Received vehicle entry photo, processing plate recognition...")
     # Step 1: recognize the plate (may raise 400/413/502 for bad image or provider outage).
     event = recognition_controller.recognize_plate(upload)
     if event["status"] != "recognized":
+        logger.warning("Plate recognition not reliable: status=%s, plate=%s", event["status"], event.get("plate"))
         return _entry_result(
             event,
             False,
@@ -145,6 +172,7 @@ def process_entry(upload: UploadFile) -> dict:
             "Plate not clearly recognized. Please reposition the vehicle and try again.",
         )
     plate = event["plate"]
+    logger.info("Recognized vehicle plate: %s (confidence: %s)", plate, event.get("confidence"))
     now = datetime.now(timezone.utc)
 
     # Step 2: the vehicle must not already be parked.
@@ -156,7 +184,9 @@ def process_entry(upload: UploadFile) -> dict:
             existing.get("entryGateCommandSentAt") is None
             and existing["entryTime"] >= now - ENTRY_COMMAND_WINDOW
         ):
+            logger.info("Vehicle %s already has session %s without gate confirmation, retrying gate open...", plate, existing["sessionId"])
             return _finish_entry(event, existing)
+        logger.warning("Vehicle %s already has an active session (%s)", plate, existing["sessionId"])
         return _entry_result(
             event,
             False,
@@ -167,15 +197,19 @@ def process_entry(upload: UploadFile) -> dict:
     # Step 3: find a free slot.
     slot_id = _choose_slot(now)
     if slot_id is None:
+        logger.warning("No slot available for vehicle %s", plate)
         return _entry_result(
             event, False, "no_slot_available", "No parking slot is available right now."
         )
+    logger.info("Allocated slot %s for vehicle %s", slot_id, plate)
 
     # Step 4: store the session (atomic check inside).
     session = models.build_session_document(plate, slot_id)
     try:
         models.create_session_atomic(session)
+        logger.info("Created active parking session %s for slot %s", session["sessionId"], slot_id)
     except models.SessionConflict:
+        logger.warning("Slot %s conflict during session creation", slot_id)
         return _entry_result(
             event,
             False,

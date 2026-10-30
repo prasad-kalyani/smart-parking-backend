@@ -19,6 +19,12 @@ def create_session(payload: SessionCreate):
     return controller.create_session(payload)
 
 
+@router.post("/reset-active")
+def reset_active_sessions():
+    """Testing helper: marks all active sessions completed so slots become free."""
+    return controller.reset_active_sessions()
+
+
 @router.post("/entry", response_model=EntryResponse)
 def vehicle_entry(image: UploadFile = File(...)):
     """Entry gate photo: recognize the plate, assign a slot, store the session.

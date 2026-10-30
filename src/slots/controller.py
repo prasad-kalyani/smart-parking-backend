@@ -44,6 +44,14 @@ def update_slot(slot_id: str, payload: SlotUpdate) -> dict:
     return get_slot(slot_id)
 
 
+def update_slot_occupancy(slot_id: str, is_occupied: bool) -> dict:
+    slot_id = slot_id.upper()
+    if models.get_slot(slot_id) is None:
+        raise HTTPException(status_code=404, detail=f"Slot {slot_id} not found")
+    models.update_slot(slot_id, {"isOccupied": is_occupied})
+    return get_slot(slot_id)
+
+
 def seed_demo_slots() -> dict:
     """Create S1-S4 if they don't exist yet. Safe to call repeatedly."""
     created, already_existed = [], []

@@ -125,3 +125,30 @@ def test_a_disabled_slot_still_records_its_physical_state(client):
     response = report(client, [("S1", 8.0)])
     assert response.json()["results"][0]["outcome"] == "changed"
     assert slot(client, "S1")["isOccupied"] is True
+
+
+def test_direct_is_occupied_flag_in_slot_readings(client):
+    seed(client)
+    # Direct boolean True
+    body1 = {"readings": [{"slotId": "S1", "isOccupied": True}]}
+    res1 = client.post("/devices/slot-readings", headers=DEVICE, json=body1)
+    assert res1.status_code == 200
+    assert res1.json()["results"] == [{"slotId": "S1", "outcome": "changed", "isOccupied": True}]
+    assert slot(client, "S1")["isOccupied"] is True
+
+    # Direct boolean False
+    body2 = {"readings": [{"slotId": "S1", "isOccupied": False}]}
+    res2 = client.post("/devices/slot-readings", headers=DEVICE, json=body2)
+    assert res2.status_code == 200
+    assert res2.json()["results"] == [{"slotId": "S1", "outcome": "changed", "isOccupied": False}]
+    assert slot(client, "S1")["isOccupied"] is False
+
+
+def test_direct_is_occupied_with_ultrasonic_distance(client):
+    seed(client)
+    # Both distanceCm and isOccupied supplied: isOccupied takes precedence
+    body = {"readings": [{"slotId": "S1", "distanceCm": 8.4, "isOccupied": True}]}
+    res = client.post("/devices/slot-readings", headers=DEVICE, json=body)
+    assert res.status_code == 200
+    assert res.json()["results"][0]["isOccupied"] is True
+    assert slot(client, "S1")["isOccupied"] is True

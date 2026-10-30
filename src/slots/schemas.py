@@ -10,10 +10,14 @@ class SlotCreate(BaseModel):
 
 
 class SlotUpdate(BaseModel):
-    """Only basic slot info can be changed here. Occupancy is NOT editable."""
+    """Only basic slot info can be changed here. Occupancy is updated via /occupancy endpoint or hardware."""
 
     label: str | None = Field(default=None, min_length=1, max_length=50)
     isEnabled: bool | None = None
+
+
+class SlotOccupancyUpdate(BaseModel):
+    isOccupied: bool
 
 
 class SlotResponse(BaseModel):

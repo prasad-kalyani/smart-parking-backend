@@ -15,12 +15,14 @@ def process_slot_readings(payload: SlotReadingsRequest) -> dict:
             results.append({"slotId": reading.slotId, "outcome": "unknown_slot", "isOccupied": None})
             continue
 
-        if reading.distanceCm is None:
-            # No echo: we cannot tell, so keep whatever state we had.
+        if reading.isOccupied is not None:
+            occupied = reading.isOccupied
+        elif reading.distanceCm is not None:
+            occupied = reading.distanceCm < settings.slot_occupied_distance_cm
+        else:
+            # No echo and no explicit occupancy: keep whatever state we had.
             results.append({"slotId": reading.slotId, "outcome": "no_echo", "isOccupied": slot["isOccupied"]})
             continue
-
-        occupied = reading.distanceCm < settings.slot_occupied_distance_cm
         if occupied == slot["isOccupied"]:
             outcome = "unchanged"  # nothing is written, which saves Firestore writes
         else:

@@ -7,3 +7,16 @@ __pycache__/
 # Never commit Firebase service-account keys
 serviceAccountKey.json
 *-firebase-adminsdk-*.json
+
+# Frontend project
+smartparking_frontend/
+smartparking_frontend
+
+# Hardware firmware
+hardware/
+
+# Documentation draft
+Smart Parking System Project Overview and Frontend API Guide.md
+
+# Scratch / E2E frontend flow test
+tests/test_frontend_flow.py

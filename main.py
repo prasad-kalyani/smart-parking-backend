@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from src.config import settings
 from src.dashboard.router import router as dashboard_router
@@ -10,6 +11,15 @@ from src.reservations.router import router as reservations_router
 from src.slots.router import router as slots_router
 
 app = FastAPI(title=settings.app_name, debug=settings.debug)
+
+# Enable CORS for browser frontend clients
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 app.include_router(slots_router)
 app.include_router(reservations_router)

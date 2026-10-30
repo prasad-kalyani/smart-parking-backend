@@ -5,6 +5,8 @@ class SlotReading(BaseModel):
     slotId: str = Field(pattern=r"^[A-Z0-9_-]{1,10}$", examples=["S1"])
     # Distance from the sensor to the nearest object. null = the sensor got no echo.
     distanceCm: float | None = Field(default=None, ge=0, le=500, examples=[8.4])
+    # Direct occupancy flag from ultrasonic sensor threshold evaluation
+    isOccupied: bool | None = Field(default=None, examples=[True])
 
 
 class SlotReadingsRequest(BaseModel):
