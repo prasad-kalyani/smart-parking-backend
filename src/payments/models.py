@@ -237,3 +237,23 @@ def list_paid_since(since: datetime) -> list[dict]:
         for payment in (snapshot.to_dict() for snapshot in query.stream())
         if payment["status"] == "paid"
     ]
+
+
+def list_payments(user_id: str | None = None, is_admin: bool = False, limit: int = 50) -> list[dict]:
+    """List paid payments. Admins see all; normal users see only their own."""
+    query = _payments()
+    if not is_admin:
+        if not user_id:
+            return []
+        query = query.where(filter=FieldFilter("paidBy", "==", user_id))
+    payments = [
+        payment
+        for payment in (snapshot.to_dict() for snapshot in query.stream())
+        if payment.get("status") == "paid"
+    ]
+    # Sort descending by paidAt or createdAt
+    payments.sort(
+        key=lambda p: p.get("paidAt") or p.get("createdAt") or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    return payments[:limit]

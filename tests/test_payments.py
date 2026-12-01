@@ -274,3 +274,70 @@ def test_cannot_pay_for_a_session_that_is_no_longer_active(client, monkeypatch):
     session_models.complete_session(session_id)
     assert pay(client, payment_id, 60).status_code == 409
     assert client.mqtt_messages == []
+
+
+def test_list_payments_endpoint(client, monkeypatch):
+    now = datetime.now(timezone.utc)
+    client.fake_db.collections.setdefault("payments", {})["p1"] = {
+        "paymentId": "p1",
+        "sessionId": "s1",
+        "vehicleNumber": "MH12AB1234",
+        "slotId": "S1",
+        "amount": 20,
+        "currency": "INR",
+        "hourlyRate": 20,
+        "durationSeconds": 1800,
+        "status": "paid",
+        "paidBy": "alice",
+        "paidAt": now,
+        "createdAt": now,
+        "updatedAt": now,
+    }
+    client.fake_db.collections.setdefault("payments", {})["p2"] = {
+        "paymentId": "p2",
+        "sessionId": "s2",
+        "vehicleNumber": "MH14XY9999",
+        "slotId": "S2",
+        "amount": 40,
+        "currency": "INR",
+        "hourlyRate": 20,
+        "durationSeconds": 3600,
+        "status": "paid",
+        "paidBy": "bob",
+        "paidAt": now,
+        "createdAt": now,
+        "updatedAt": now,
+    }
+
+    client.fake_db.collections.setdefault("payments", {})["p3_pending"] = {
+        "paymentId": "p3_pending",
+        "sessionId": "s3",
+        "vehicleNumber": "MH12ZZ0001",
+        "slotId": "S3",
+        "amount": 20,
+        "currency": "INR",
+        "hourlyRate": 20,
+        "durationSeconds": 600,
+        "status": "pending",
+        "paidBy": None,
+        "paidAt": None,
+        "createdAt": now,
+        "updatedAt": now,
+    }
+
+    # Unauthenticated requests are rejected
+    assert client.get("/payments").status_code == 401
+
+    # Alice sees only her own paid payment
+    res_alice = client.get("/payments", headers=ALICE)
+    assert res_alice.status_code == 200
+    items_alice = res_alice.json()
+    assert len(items_alice) == 1
+    assert items_alice[0]["paymentId"] == "p1"
+
+    # Admin sees all paid payments (pending bills excluded)
+    res_admin = client.get("/payments", headers={"Authorization": "Bearer token-admin1"})
+    assert res_admin.status_code == 200
+    items_admin = res_admin.json()
+    assert len(items_admin) == 2
+    assert {item["paymentId"] for item in items_admin} == {"p1", "p2"}

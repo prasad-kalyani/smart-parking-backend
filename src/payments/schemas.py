@@ -16,8 +16,9 @@ class PaymentResponse(BaseModel):
     slotId: str
     amount: int  # the amount of this bill
     currency: str
-    hourlyRate: int
-    durationSeconds: int
+    hourlyRate: int = 20
+    durationSeconds: int = 0
+    paymentCode: str | None = None
     status: str  # "pending" or "paid"
     method: str | None = None  # "mock" once paid
     paidBy: str | None = None  # Firebase UID of the payer
@@ -38,6 +39,7 @@ class MockPaymentResponse(PaymentResponse):
 class PendingBillResponse(BaseModel):
     """One unpaid bill with its code, for the admin screen at the parking lot."""
 
+    paymentId: str | None = None
     paymentCode: str
     vehicleNumber: str
     slotId: str

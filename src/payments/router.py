@@ -8,6 +8,12 @@ router = APIRouter(prefix="/payments", tags=["Payments (mock)"])
 
 
 # NOTE: fixed paths like /pending must be declared before /{payment_id}.
+@router.get("", response_model=list[PaymentResponse])
+def list_payments(user_id: str = Depends(get_current_user_id)):
+    """List paid payments. Admin sees all payments; normal users see their own."""
+    return controller.list_payments(user_id)
+
+
 @router.get("/pending", response_model=list[PendingBillResponse])
 def list_pending_bills(admin_id: str = Depends(require_admin)):
     """Admin screen at the parking lot: unpaid bills with their 6-digit codes."""

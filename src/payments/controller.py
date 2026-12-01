@@ -63,6 +63,13 @@ def list_pending_bills() -> list[dict]:
     return models.list_pending_bills(datetime.now(timezone.utc))
 
 
+def list_payments(user_id: str) -> list[dict]:
+    """List paid payments. Admin sees all payments; normal users see their own."""
+    admin_ids = {uid.strip() for uid in settings.admin_uids.split(",") if uid.strip()}
+    user_is_admin = user_id in admin_ids
+    return models.list_payments(user_id=user_id, is_admin=user_is_admin)
+
+
 def open_exit_gate(session_id: str) -> bool:
     """Send the MQTT 'open' command for a PAID session. True if the broker accepted it.
 
